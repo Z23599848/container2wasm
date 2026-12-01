@@ -162,7 +162,8 @@ RUN git clone -b v6.1 --depth 1 https://github.com/torvalds/linux
 FROM linux-riscv64-dev-common AS linux-riscv64-dev
 WORKDIR /work-buildlinux/linux
 COPY --link --from=assets /config/tinyemu/linux_rv64_config ./.config
-RUN make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- -j$(nproc) all && \
+RUN yes "" | make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- olddefconfig && \
+    make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- -j$(nproc) all && \
     mkdir /out && \
     mv /work-buildlinux/linux/arch/riscv/boot/Image /out/Image && \
     make clean
@@ -740,7 +741,8 @@ FROM linux-riscv64-dev-common AS linux-riscv64-dev-qemu
 RUN apt-get install -y libelf-dev
 WORKDIR /work-buildlinux/linux
 COPY --link --from=assets ./config/qemu/linux_rv64_config ./.config
-RUN make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- -j$(nproc) all && \
+RUN yes "" | make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- olddefconfig && \
+    make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- -j$(nproc) all && \
     mkdir /out && \
     mv /work-buildlinux/linux/arch/riscv/boot/Image /out/Image && \
     make clean

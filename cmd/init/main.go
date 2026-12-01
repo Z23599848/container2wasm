@@ -52,7 +52,7 @@ func doInit() error {
 	scmd := exec.Command("stty", "-echo")
 	scmd.Stdin = os.Stdin
 	if err := scmd.Run(); err != nil {
-		return fmt.Errorf("failed to disable tty echo: %w", err)
+		log.Printf("warning: failed to disable tty echo (non-tty?): %v", err)
 	}
 	if cfg.Debug || cfg.DebugInit {
 		log.SetOutput(os.Stdout)
@@ -73,6 +73,9 @@ func doInit() error {
 		}
 	}
 
+	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_SHARED, ""); err != nil {
+		log.Printf("warning: make / rshared failed: %v", err)
+	}
 	if err := mountAll(cfg.Mounts); err != nil {
 		return err
 	}

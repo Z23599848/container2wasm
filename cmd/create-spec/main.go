@@ -323,11 +323,14 @@ func generateSpec(config ocispec.Image, rootfs string) (_ *specs.Spec, err error
 	}
 	s, err := ctdoci.GenerateSpecWithPlatform(ctdCtx, nil, p, &ctdcontainers.Container{},
 		ctdoci.WithHostNamespace(specs.NetworkNamespace),
+		ctdoci.WithHostNamespace(specs.CgroupNamespace),
 		ctdoci.WithoutRunMount,
 		ctdoci.WithDefaultPathEnv,
 		ctdoci.WithEnv(ic.Env),
-		ctdoci.WithTTY,           // TODO: make it configurable
-		ctdoci.WithNewPrivileges, // TODO: make it configurable
+		ctdoci.WithTTY,
+		ctdoci.WithNewPrivileges,
+		ctdoci.WithPrivileged,
+		ctdoci.WithAllDevicesAllowed,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate spec: %w", err)
@@ -372,8 +375,66 @@ func generateSpec(config ocispec.Image, rootfs string) (_ *specs.Spec, err error
 		s.Process.Cwd = ic.WorkingDir
 	}
 
-	// TODO: support seccomp and apparmor
+	// Privileged DinD capabilities (explicit full set, independent of build container caps)
+	allCaps := []string{
+		"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH", "CAP_FOWNER", "CAP_FSETID",
+		"CAP_KILL", "CAP_SETGID", "CAP_SETUID", "CAP_SETPCAP", "CAP_LINUX_IMMUTABLE",
+		"CAP_NET_BIND_SERVICE", "CAP_NET_BROADCAST", "CAP_NET_ADMIN", "CAP_NET_RAW",
+		"CAP_IPC_LOCK", "CAP_IPC_OWNER", "CAP_SYS_MODULE", "CAP_SYS_RAWIO",
+		"CAP_SYS_CHROOT", "CAP_SYS_PTRACE", "CAP_SYS_PACCT", "CAP_SYS_ADMIN",
+		"CAP_SYS_BOOT", "CAP_SYS_NICE", "CAP_SYS_RESOURCE", "CAP_SYS_TIME",
+		"CAP_SYS_TTY_CONFIG", "CAP_MKNOD", "CAP_LEASE", "CAP_AUDIT_WRITE",
+		"CAP_AUDIT_CONTROL", "CAP_SETFCAP", "CAP_MAC_OVERRIDE", "CAP_MAC_ADMIN",
+		"CAP_SYSLOG", "CAP_WAKE_ALARM", "CAP_BLOCK_SUSPEND", "CAP_AUDIT_READ",
+		"CAP_PERFMON", "CAP_BPF", "CAP_CHECKPOINT_RESTORE",
+	}
+	s.Process.Capabilities = &specs.LinuxCapabilities{
+		Bounding:    allCaps,
+		Effective:   allCaps,
+		Permitted:   allCaps,
+		Inheritable: allCaps,
+	}
+	s.Linux.Resources = &specs.LinuxResources{
+		Devices: []specs.LinuxDeviceCgroup{
+			{Allow: true, Access: "rwm"},
+		},
+	}
+	// Privileged DinD mounts & unmasked paths
 	s.Linux.Seccomp = nil
+	s.Linux.MaskedPaths = nil
+	s.Linux.ReadonlyPaths = nil
+	s.Process.NoNewPrivileges = false
+	var updatedMounts []specs.Mount
+	for _, m := range s.Mounts {
+		if m.Destination == "/sys" {
+			m.Options = []string{"nosuid", "noexec", "nodev", "rw"}
+		}
+		if m.Destination == "/sys/fs/cgroup" {
+			continue
+		}
+		updatedMounts = append(updatedMounts, m)
+	}
+	updatedMounts = append(updatedMounts,
+		specs.Mount{
+			Destination: "/sys/fs/cgroup",
+			Type:        "cgroup2",
+			Source:      "none",
+			Options:     []string{"nosuid", "noexec", "nodev", "rw"},
+		},
+		specs.Mount{
+			Destination: "/var/lib/docker",
+			Type:        "tmpfs",
+			Source:      "tmpfs",
+			Options:     []string{"rw", "mode=0755", "size=768m"},
+		},
+		specs.Mount{
+			Destination: "/run",
+			Type:        "tmpfs",
+			Source:      "tmpfs",
+			Options:     []string{"rw", "nosuid", "nodev", "mode=0755"},
+		},
+	)
+	s.Mounts = updatedMounts
 	s.Root = &specs.Root{
 		Path: runtimeRootfsPath,
 	}
@@ -420,8 +481,8 @@ func generateBootConfig(debug, debugInit bool, imageConfigPath, runtimeConfigPat
 				Dst:    "/run",
 			},
 			{
-				FSType: "tmpfs",
-				Src:    "tmpfs",
+				FSType: "sysfs",
+				Src:    "sysfs",
 				Dst:    "/sys",
 			},
 			{
@@ -446,7 +507,7 @@ func generateBootConfig(debug, debugInit bool, imageConfigPath, runtimeConfigPat
 				Dir: []inittype.DirInfo{
 					{
 						Path: "/sys/fs/cgroup",
-						Mode: 0666, // TODO: better mode
+						Mode: 0755,
 					},
 				},
 			},
